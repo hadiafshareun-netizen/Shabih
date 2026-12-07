@@ -373,7 +373,8 @@ public class MainActivity extends Activity {
 
     private void showActions(final Entry e) {
         final String[] items = e.isClone
-                ? new String[]{"باز کردن همزاد", "حذف همزاد", "اطلاعات برنامه در تنظیمات"}
+                ? new String[]{"باز کردن همزاد", "حذف همزاد", "اطلاعات برنامه در تنظیمات",
+                        "فعال‌سازی باز شدن لینک‌ها در این همزاد"}
                 : new String[]{"ساخت همزاد جدید", "باز کردن برنامه", "اطلاعات برنامه در تنظیمات",
                         "برنامه‌های دوگانهٔ سیستم (Dual apps)"};
         new AlertDialog.Builder(this)
@@ -384,7 +385,8 @@ public class MainActivity extends Activity {
                         if (e.isClone) {
                             if (which == 0) openApp(e);
                             else if (which == 1) uninstall(e);
-                            else openInfo(e);
+                            else if (which == 2) openInfo(e);
+                            else openLinkSettings(e);
                         } else {
                             if (which == 0) cloneApp(e);
                             else if (which == 1) openApp(e);
@@ -394,6 +396,16 @@ public class MainActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+    private void openLinkSettings(Entry e) {
+        try {
+            startActivity(new Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+                    Uri.parse("package:" + e.pkg)));
+        } catch (Exception ex) {
+            openInfo(e);
+            toast("از بخش «Open by default» لینک‌های برنامه را فعال کن.");
+        }
     }
 
     private void openApp(Entry e) {

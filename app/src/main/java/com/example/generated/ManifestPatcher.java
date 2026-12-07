@@ -143,7 +143,7 @@ final class ManifestPatcher {
 
     // ---------- string pool ----------
 
-    private static String readUtf8(byte[] d, int off) {
+    static String readUtf8(byte[] d, int off) {
         int[] p = {off};
         readLen8(d, p);
         int n = readLen8(d, p);
@@ -156,7 +156,7 @@ final class ManifestPatcher {
         return v;
     }
 
-    private static String readUtf16(ByteBuffer b, int off) {
+    static String readUtf16(ByteBuffer b, int off) {
         int len = b.getShort(off) & 0xFFFF;
         off += 2;
         if ((len & 0x8000) != 0) {
