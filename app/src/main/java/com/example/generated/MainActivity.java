@@ -2,13 +2,17 @@ package com.example.generated;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
@@ -25,6 +29,11 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -48,6 +57,7 @@ public class MainActivity extends Activity {
     private final List<Entry> shown = new ArrayList<Entry>();
     private BaseAdapter adapter;
     private TextView countView;
+    private EditText searchBox;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,7 +69,8 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(12), dp(12), dp(12));
 
-        EditText search = new EditText(this);
+        final EditText search = new EditText(this);
+        searchBox = search;
         search.setHint("جستجوی برنامه...");
         search.setSingleLine(true);
         root.addView(search, new LinearLayout.LayoutParams(
@@ -176,6 +187,7 @@ public class MainActivity extends Activity {
 
     private void showActions(final Entry e) {
         String[] items = {
+                "ساخت همزاد (کپی نصب‌شونده)",
                 "باز کردن برنامه",
                 "اطلاعات برنامه در تنظیمات",
                 "ساخت کپی با «برنامه‌های دوگانه» سیستم"
@@ -186,8 +198,10 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (which == 0) {
-                            openApp(e);
+                            cloneApp(e);
                         } else if (which == 1) {
+                            openApp(e);
+                        } else if (which == 2) {
                             openInfo(e);
                         } else {
                             openDualApps();
@@ -227,6 +241,80 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
                 // چیزی برای انجام نیست
             }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (adapter != null) {
+            all.clear();
+            loadApps();
+            filter(searchBox.getText().toString());
+        }
+    }
+
+    private void toast(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show(); }
+        });
+    }
+
+    private void cloneApp(final Entry e) {
+        if (e.split) {
+            toast("این برنامه چندبخشی (Split) است و هنوز پشتیبانی نمی‌شود.");
+            return;
+        }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            toast("اجازهٔ «نصب برنامه‌های ناشناس» را برای این برنامه روشن کن و برگرد.");
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences("clones", MODE_PRIVATE);
+        final int n = prefs.getInt(e.pkg, 0) + 1;
+        prefs.edit().putInt(e.pkg, n).apply();
+        final String tag = "c" + n;
+
+        toast("در حال ساخت همزاد شمارهٔ " + n + " ...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File apk = Cloner.build(MainActivity.this, e.pkg, tag);
+                    installApk(apk);
+                } catch (Throwable t) {
+                    toast("خطا: " + t);
+                }
+            }
+        }).start();
+    }
+
+    private void installApk(File apk) throws IOException {
+        PackageInstaller pi = getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams sp =
+                new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        int id = pi.createSession(sp);
+        PackageInstaller.Session session = pi.openSession(id);
+        try {
+            OutputStream os = session.openWrite("clone", 0, apk.length());
+            InputStream is = new FileInputStream(apk);
+            try {
+                byte[] buf = new byte[65536];
+                int len;
+                while ((len = is.read(buf)) > 0) os.write(buf, 0, len);
+                session.fsync(os);
+            } finally {
+                is.close();
+                os.close();
+            }
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent pending = PendingIntent.getBroadcast(
+                    this, id, new Intent(this, InstallReceiver.class), flags);
+            session.commit(pending.getIntentSender());
+        } finally {
+            session.close();
         }
     }
 
