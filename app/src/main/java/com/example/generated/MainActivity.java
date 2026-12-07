@@ -3,6 +3,8 @@ package com.example.generated;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -49,6 +51,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** همزادساز: از هر برنامه چند نسخهٔ مستقل می‌سازد. */
 public class MainActivity extends Activity {
@@ -75,6 +79,8 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private ProgressBar bar;
     private EditText searchBox;
+    private TextView linkBanner;
+    private String pendingUrl;
     private final TextView[] chips = new TextView[4];
     private int mode = 0; // 0 همه، 1 تک‌فایل، 2 چندبخشی، 3 همزادها
     private volatile boolean busy = false;
@@ -143,6 +149,26 @@ public class MainActivity extends Activity {
         bar.setIndeterminate(true);
         bar.setVisibility(View.GONE);
         root.addView(bar, new LinearLayout.LayoutParams(MATCH, dp(4)));
+
+        // ----- نوار لینک کپی‌شده -----
+        linkBanner = new TextView(this);
+        linkBanner.setTextSize(13);
+        linkBanner.setTextColor(0xFF5D4300);
+        linkBanner.setPadding(dp(16), dp(12), dp(16), dp(12));
+        linkBanner.setBackground(rounded(0xFFFFF1D6, 14, 1, 0xFFF2C766));
+        linkBanner.setVisibility(View.GONE);
+        linkBanner.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (pendingUrl == null) return;
+                Intent i = new Intent(MainActivity.this, LinkActivity.class);
+                i.setAction(Intent.ACTION_VIEW);
+                i.setData(Uri.parse(pendingUrl));
+                startActivity(i);
+            }
+        });
+        LinearLayout.LayoutParams lpBanner = new LinearLayout.LayoutParams(MATCH, WRAP);
+        lpBanner.setMargins(dp(12), dp(10), dp(12), 0);
+        root.addView(linkBanner, lpBanner);
 
         // ----- فیلترها -----
         LinearLayout chipRow = new LinearLayout(this);
@@ -218,6 +244,39 @@ public class MainActivity extends Activity {
             all.clear();
             loadApps();
             applyFilter();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) checkClipboard();
+    }
+
+    /** اگر لینکی کپی شده باشد، نوار «باز کردن در همزاد» را نشان می‌دهد. */
+    private void checkClipboard() {
+        String url = null;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence t = clip.getItemAt(0).coerceToText(this);
+                    if (t != null) {
+                        Matcher m = Pattern.compile("https?://\\S+").matcher(t);
+                        if (m.find()) url = m.group();
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        pendingUrl = url;
+        if (url == null) {
+            linkBanner.setVisibility(View.GONE);
+        } else {
+            String host = Uri.parse(url).getHost();
+            linkBanner.setText("لینک کپی‌شده: " + (host == null ? url : host)
+                    + "\nبزن تا در یکی از همزادها باز شود");
+            linkBanner.setVisibility(View.VISIBLE);
         }
     }
 
