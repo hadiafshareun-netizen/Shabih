@@ -10,7 +10,10 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,9 +26,11 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -41,48 +46,127 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * مدیر کپی برنامه‌ها - مرحله ۱: فهرست برنامه‌های نصب‌شده + باز کردن + ساخت کپی با قابلیت سیستم.
- */
+/** همزادساز: از هر برنامه چند نسخهٔ مستقل می‌سازد. */
 public class MainActivity extends Activity {
 
     static class Entry {
         String label;
         String pkg;
         Drawable icon;
-        boolean split; // برنامه چندبخشی (Split APK)
+        boolean split;
+        int clones;
     }
+
+    private static final int INDIGO = 0xFF283593;
+    private static final int BG = 0xFFF4F6FB;
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
     private final List<Entry> all = new ArrayList<Entry>();
     private final List<Entry> shown = new ArrayList<Entry>();
     private BaseAdapter adapter;
     private TextView countView;
+    private TextView statusView;
+    private ProgressBar bar;
     private EditText searchBox;
+    private final TextView[] chips = new TextView[3];
+    private int mode = 0; // 0 همه، 1 تک‌فایل، 2 چندبخشی
+    private volatile boolean busy = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(INDIGO);
         loadApps();
-        shown.addAll(all);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(12), dp(12), dp(12), dp(12));
+        root.setBackgroundColor(BG);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
-        final EditText search = new EditText(this);
-        searchBox = search;
-        search.setHint("جستجوی برنامه...");
-        search.setSingleLine(true);
-        root.addView(search, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // ----- هدر -----
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(18), dp(20), dp(18), dp(16));
+        header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF283593, 0xFF3F7CE0}));
+
+        TextView title = new TextView(this);
+        title.setText("همزادساز");
+        title.setTextSize(24);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("از هر برنامه چند نسخهٔ مستقل بساز");
+        sub.setTextSize(13);
+        sub.setTextColor(0xCCFFFFFF);
+        sub.setPadding(0, dp(2), 0, dp(12));
+        header.addView(sub);
+
+        searchBox = new EditText(this);
+        searchBox.setHint("جستجوی برنامه...");
+        searchBox.setHintTextColor(0xFF9AA0B5);
+        searchBox.setTextColor(0xFF1C1F33);
+        searchBox.setSingleLine(true);
+        searchBox.setTextSize(14);
+        searchBox.setPadding(dp(16), dp(10), dp(16), dp(10));
+        searchBox.setBackground(rounded(Color.WHITE, 24, 0, 0));
+        header.addView(searchBox, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        statusView = new TextView(this);
+        statusView.setTextColor(Color.WHITE);
+        statusView.setTextSize(12);
+        statusView.setPadding(dp(4), dp(8), dp(4), 0);
+        statusView.setVisibility(View.GONE);
+        header.addView(statusView);
+
+        root.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        bar.setVisibility(View.GONE);
+        root.addView(bar, new LinearLayout.LayoutParams(MATCH, dp(4)));
+
+        // ----- فیلترها -----
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setPadding(dp(14), dp(12), dp(14), dp(4));
+        String[] names = {"همه", "تک‌فایل", "چندبخشی"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView c = new TextView(this);
+            c.setText(names[i]);
+            c.setTextSize(13);
+            c.setPadding(dp(16), dp(7), dp(16), dp(7));
+            c.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    mode = idx;
+                    applyFilter();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+            lp.setMarginEnd(dp(8));
+            chipRow.addView(c, lp);
+            chips[i] = c;
+        }
+        root.addView(chipRow, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         countView = new TextView(this);
-        countView.setPadding(0, dp(6), 0, dp(6));
+        countView.setTextSize(12);
+        countView.setTextColor(0xFF6B7088);
+        countView.setPadding(dp(18), dp(6), dp(18), dp(2));
         root.addView(countView);
 
+        // ----- لیست -----
         ListView list = new ListView(this);
-        root.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setClipToPadding(false);
+        list.setPadding(0, dp(4), 0, dp(16));
+        list.setVerticalScrollBarEnabled(false);
+        root.addView(list, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         adapter = new BaseAdapter() {
             @Override public int getCount() { return shown.size(); }
@@ -91,37 +175,10 @@ public class MainActivity extends Activity {
 
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
-                Entry e = shown.get(position);
-
-                LinearLayout row = new LinearLayout(MainActivity.this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(0, dp(8), 0, dp(8));
-
-                ImageView icon = new ImageView(MainActivity.this);
-                icon.setImageDrawable(e.icon);
-                row.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
-
-                LinearLayout col = new LinearLayout(MainActivity.this);
-                col.setOrientation(LinearLayout.VERTICAL);
-                col.setPadding(dp(12), 0, dp(12), 0);
-
-                TextView name = new TextView(MainActivity.this);
-                name.setText(e.label);
-                name.setTextSize(16);
-                col.addView(name);
-
-                TextView info = new TextView(MainActivity.this);
-                info.setText(e.pkg + (e.split ? "  •  چندبخشی" : ""));
-                info.setTextSize(12);
-                col.addView(info);
-
-                row.addView(col);
-                return row;
+                return buildRow(shown.get(position));
             }
         };
         list.setAdapter(adapter);
-
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
@@ -129,83 +186,174 @@ public class MainActivity extends Activity {
             }
         });
 
-        search.addTextChangedListener(new TextWatcher() {
+        searchBox.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) { filter(s.toString()); }
+            @Override public void afterTextChanged(Editable s) { applyFilter(); }
         });
 
-        updateCount();
+        applyFilter();
         setContentView(root);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (adapter != null) {
+            all.clear();
+            loadApps();
+            applyFilter();
+        }
+    }
+
+    // ---------- ردیف هر برنامه ----------
+
+    private View buildRow(final Entry e) {
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(12), dp(5), dp(12), dp(5));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setBackground(rounded(Color.WHITE, 16, 1, 0xFFE3E6F2));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageDrawable(e.icon);
+        card.addView(icon, new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(12), 0, dp(8), 0);
+
+        TextView name = new TextView(this);
+        name.setText(e.label);
+        name.setTextSize(15);
+        name.setTextColor(0xFF1C1F33);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setSingleLine(true);
+        col.addView(name);
+
+        TextView pkg = new TextView(this);
+        pkg.setText(e.pkg);
+        pkg.setTextSize(11);
+        pkg.setTextColor(0xFF8A8FA6);
+        pkg.setSingleLine(true);
+        col.addView(pkg);
+
+        if (e.split || e.clones > 0) {
+            LinearLayout badges = new LinearLayout(this);
+            badges.setOrientation(LinearLayout.HORIZONTAL);
+            badges.setPadding(0, dp(4), 0, 0);
+            if (e.split) badges.addView(badge("چندبخشی", 0xFFFFF1D6, 0xFF9A6200));
+            if (e.clones > 0) badges.addView(badge(e.clones + " همزاد", 0xFFE6E9FF, INDIGO));
+            col.addView(badges);
+        }
+        card.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        TextView btn = new TextView(this);
+        btn.setText("همزاد");
+        btn.setTextSize(13);
+        btn.setTextColor(Color.WHITE);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        btn.setBackground(rounded(INDIGO, 20, 0, 0));
+        btn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cloneApp(e); }
+        });
+        card.addView(btn);
+
+        wrap.addView(card, new FrameLayout.LayoutParams(MATCH, WRAP));
+        return wrap;
+    }
+
+    private TextView badge(String text, int bg, int fg) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(10);
+        t.setTextColor(fg);
+        t.setPadding(dp(8), dp(2), dp(8), dp(2));
+        t.setBackground(rounded(bg, 10, 0, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        lp.setMarginEnd(dp(6));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp, int strokeDp, int strokeColor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) g.setStroke(dp(strokeDp), strokeColor);
+        return g;
+    }
+
+    // ---------- داده ----------
+
     private void loadApps() {
         PackageManager pm = getPackageManager();
+        SharedPreferences prefs = getSharedPreferences("clones", MODE_PRIVATE);
         Intent main = new Intent(Intent.ACTION_MAIN);
         main.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> found = pm.queryIntentActivities(main, 0);
 
         for (ResolveInfo ri : found) {
             ApplicationInfo ai = ri.activityInfo.applicationInfo;
-            if (ai.packageName.equals(getPackageName())) {
-                continue;
-            }
+            if (ai.packageName.equals(getPackageName())) continue;
             Entry e = new Entry();
             e.label = ri.loadLabel(pm).toString();
             e.pkg = ai.packageName;
             e.icon = ri.loadIcon(pm);
             e.split = ai.splitSourceDirs != null && ai.splitSourceDirs.length > 0;
+            e.clones = prefs.getInt(e.pkg, 0);
             all.add(e);
         }
 
         final Collator collator = Collator.getInstance();
         Collections.sort(all, new Comparator<Entry>() {
-            @Override
-            public int compare(Entry a, Entry b) {
-                return collator.compare(a.label, b.label);
-            }
+            @Override public int compare(Entry a, Entry b) { return collator.compare(a.label, b.label); }
         });
     }
 
-    private void filter(String query) {
-        String q = query.trim().toLowerCase(Locale.ROOT);
+    private void applyFilter() {
+        String q = searchBox.getText().toString().trim().toLowerCase(Locale.ROOT);
         shown.clear();
         for (Entry e : all) {
+            if (mode == 1 && e.split) continue;
+            if (mode == 2 && !e.split) continue;
             if (q.isEmpty()
                     || e.label.toLowerCase(Locale.ROOT).contains(q)
                     || e.pkg.toLowerCase(Locale.ROOT).contains(q)) {
                 shown.add(e);
             }
         }
+        for (int i = 0; i < 3; i++) {
+            boolean on = (i == mode);
+            chips[i].setTextColor(on ? Color.WHITE : INDIGO);
+            chips[i].setBackground(on ? rounded(INDIGO, 18, 0, 0) : rounded(Color.WHITE, 18, 1, 0xFFC5CAE9));
+        }
         adapter.notifyDataSetChanged();
-        updateCount();
-    }
-
-    private void updateCount() {
         countView.setText("تعداد برنامه‌ها: " + shown.size());
     }
 
+    // ---------- عملیات ----------
+
     private void showActions(final Entry e) {
         String[] items = {
-                "ساخت همزاد (کپی نصب‌شونده)",
+                "ساخت همزاد جدید",
                 "باز کردن برنامه",
                 "اطلاعات برنامه در تنظیمات",
-                "ساخت کپی با «برنامه‌های دوگانه» سیستم"
+                "برنامه‌های دوگانهٔ سیستم (Dual apps)"
         };
         new AlertDialog.Builder(this)
                 .setTitle(e.label)
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        if (which == 0) {
-                            cloneApp(e);
-                        } else if (which == 1) {
-                            openApp(e);
-                        } else if (which == 2) {
-                            openInfo(e);
-                        } else {
-                            openDualApps();
-                        }
+                        if (which == 0) cloneApp(e);
+                        else if (which == 1) openApp(e);
+                        else if (which == 2) openInfo(e);
+                        else openDualApps();
                     }
                 })
                 .show();
@@ -221,9 +369,8 @@ public class MainActivity extends Activity {
     }
 
     private void openInfo(Entry e) {
-        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:" + e.pkg));
-        startActivity(i);
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + e.pkg)));
     }
 
     private void openDualApps() {
@@ -233,24 +380,10 @@ public class MainActivity extends Activity {
                     "com.miui.xspace.ui.activity.XSpaceSettingActivity");
             startActivity(i);
         } catch (Exception ex) {
-            Toast.makeText(this,
-                    "مسیر دستی: تنظیمات ← برنامه‌ها ← برنامه‌های دوگانه (Dual apps)",
-                    Toast.LENGTH_LONG).show();
+            toast("مسیر دستی: تنظیمات ← برنامه‌ها ← برنامه‌های دوگانه");
             try {
                 startActivity(new Intent(Settings.ACTION_APPLICATION_SETTINGS));
-            } catch (Exception ignored) {
-                // چیزی برای انجام نیست
-            }
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (adapter != null) {
-            all.clear();
-            loadApps();
-            filter(searchBox.getText().toString());
+            } catch (Exception ignored) { }
         }
     }
 
@@ -260,13 +393,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void setBusy(final boolean on, final String msg) {
+        busy = on;
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                bar.setVisibility(on ? View.VISIBLE : View.GONE);
+                statusView.setVisibility(on ? View.VISIBLE : View.GONE);
+                statusView.setText(msg == null ? "" : msg);
+            }
+        });
+    }
+
     private void cloneApp(final Entry e) {
-        if (e.split) {
-            toast("این برنامه چندبخشی (Split) است و هنوز پشتیبانی نمی‌شود.");
+        if (busy) {
+            toast("یک همزاد در حال ساخت است. کمی صبر کن.");
             return;
         }
         if (!getPackageManager().canRequestPackageInstalls()) {
-            toast("اجازهٔ «نصب برنامه‌های ناشناس» را برای این برنامه روشن کن و برگرد.");
+            toast("اجازهٔ «نصب برنامه‌های ناشناس» را برای همزادساز روشن کن و برگرد.");
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getPackageName())));
             return;
@@ -276,37 +420,42 @@ public class MainActivity extends Activity {
         prefs.edit().putInt(e.pkg, n).apply();
         final String tag = "c" + n;
 
-        toast("در حال ساخت همزاد شمارهٔ " + n + " ...");
+        setBusy(true, "در حال ساخت همزاد " + n + " برای «" + e.label + "» ...");
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    File apk = Cloner.build(MainActivity.this, e.pkg, tag);
-                    installApk(apk);
+                    List<File> apks = Cloner.build(MainActivity.this, e.pkg, tag);
+                    installApks(apks);
                 } catch (Throwable t) {
                     toast("خطا: " + t);
+                } finally {
+                    setBusy(false, null);
                 }
             }
         }).start();
     }
 
-    private void installApk(File apk) throws IOException {
+    private void installApks(List<File> apks) throws IOException {
         PackageInstaller pi = getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams sp =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         int id = pi.createSession(sp);
         PackageInstaller.Session session = pi.openSession(id);
         try {
-            OutputStream os = session.openWrite("clone", 0, apk.length());
-            InputStream is = new FileInputStream(apk);
-            try {
-                byte[] buf = new byte[65536];
-                int len;
-                while ((len = is.read(buf)) > 0) os.write(buf, 0, len);
-                session.fsync(os);
-            } finally {
-                is.close();
-                os.close();
+            for (int i = 0; i < apks.size(); i++) {
+                File apk = apks.get(i);
+                OutputStream os = session.openWrite(i == 0 ? "base.apk" : "split_" + i + ".apk", 0, apk.length());
+                InputStream is = new FileInputStream(apk);
+                try {
+                    byte[] buf = new byte[65536];
+                    int len;
+                    while ((len = is.read(buf)) > 0) os.write(buf, 0, len);
+                    session.fsync(os);
+                } finally {
+                    is.close();
+                    os.close();
+                }
             }
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;

@@ -30,9 +30,12 @@ import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -43,33 +46,37 @@ final class Cloner {
 
     private Cloner() { }
 
-    /** یک APK امضاشده با نام بستهٔ جدید (pkg.tag) می‌سازد. */
-    static File build(Context ctx, String pkg, String tag) throws Exception {
+    /** برای هر بخش APK برنامه (اصلی + بخش‌های Split) یک فایل امضاشده با نام بستهٔ جدید می‌سازد. */
+    static List<File> build(Context ctx, String pkg, String tag) throws Exception {
         PackageManager pm = ctx.getPackageManager();
         ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-        if (ai.splitSourceDirs != null && ai.splitSourceDirs.length > 0) {
-            throw new IOException("این برنامه چندبخشی (Split) است و هنوز پشتیبانی نمی‌شود.");
-        }
         String newPkg = pkg + "." + tag;
-        File src = new File(ai.sourceDir);
 
-        byte[] manifest;
-        ZipFile z = new ZipFile(src);
-        try {
-            manifest = readAll(z.getInputStream(z.getEntry("AndroidManifest.xml")));
-        } finally {
-            z.close();
-        }
-        byte[] patched = ManifestPatcher.patch(manifest, pkg, newPkg, tag);
+        List<String> sources = new ArrayList<String>();
+        sources.add(ai.sourceDir);
+        if (ai.splitSourceDirs != null) sources.addAll(Arrays.asList(ai.splitSourceDirs));
 
         File dir = new File(ctx.getCacheDir(), "clones");
         dir.mkdirs();
-        File unsigned = new File(dir, newPkg + "-unsigned.apk");
-        File signed = new File(dir, newPkg + ".apk");
-        rewriteZip(src, unsigned, patched);
-        sign(ctx, unsigned, signed);
-        unsigned.delete();
-        return signed;
+        List<File> result = new ArrayList<File>();
+        for (int i = 0; i < sources.size(); i++) {
+            File src = new File(sources.get(i));
+            byte[] manifest;
+            ZipFile z = new ZipFile(src);
+            try {
+                manifest = readAll(z.getInputStream(z.getEntry("AndroidManifest.xml")));
+            } finally {
+                z.close();
+            }
+            byte[] patched = ManifestPatcher.patch(manifest, pkg, newPkg, tag);
+            File unsigned = new File(dir, newPkg + "-" + i + "-unsigned.apk");
+            File signed = new File(dir, newPkg + "-" + i + ".apk");
+            rewriteZip(src, unsigned, patched);
+            sign(ctx, unsigned, signed);
+            unsigned.delete();
+            result.add(signed);
+        }
+        return result;
     }
 
     // ---------- zip ----------
