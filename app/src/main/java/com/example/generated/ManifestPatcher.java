@@ -23,15 +23,18 @@ final class ManifestPatcher {
     private final String oldPkg;
     private final String newPkg;
     private final String tag;
+    private final String label;
+    private int pendingLabelAttr = -1;
 
-    private ManifestPatcher(String oldPkg, String newPkg, String tag) {
+    private ManifestPatcher(String oldPkg, String newPkg, String tag, String label) {
         this.oldPkg = oldPkg;
         this.newPkg = newPkg;
         this.tag = tag;
+        this.label = label;
     }
 
-    static byte[] patch(byte[] in, String oldPkg, String newPkg, String tag) throws IOException {
-        return new ManifestPatcher(oldPkg, newPkg, tag).run(in);
+    static byte[] patch(byte[] in, String oldPkg, String newPkg, String tag, String label) throws IOException {
+        return new ManifestPatcher(oldPkg, newPkg, tag, label).run(in);
     }
 
     private byte[] run(byte[] in) throws IOException {
@@ -77,19 +80,43 @@ final class ManifestPatcher {
         int aStart = pos + 16 + (r.getShort(pos + 24) & 0xFFFF);
         int aSize = r.getShort(pos + 26) & 0xFFFF;
         int aCount = r.getShort(pos + 28) & 0xFFFF;
+        int labelAttr = -1;
+        String nameVal = null;
         for (int k = 0; k < aCount; k++) {
             int a = aStart + k * aSize;
-            if ((r.get(a + 15) & 0xFF) != 3) continue; // فقط مقدارهای رشته‌ای
             String attr = strs.get(r.getInt(a + 4));
-            String v = strs.get(r.getInt(a + 16));
-            String nv = rewrite(el, attr, v);
-            if (nv != null && !nv.equals(v)) {
-                strs.add(nv);
-                int ni = strs.size() - 1;
-                r.putInt(a + 8, ni);
-                r.putInt(a + 16, ni);
+            if (label != null && attr.equals("label")) {
+                if (el.equals("application")) {
+                    setString(r, a, strs, label);
+                    continue;
+                }
+                if (el.equals("activity") || el.equals("activity-alias")) labelAttr = a;
             }
+            if ((r.get(a + 15) & 0xFF) != 3) continue; // فقط مقدارهای رشته‌ای
+            String v = strs.get(r.getInt(a + 16));
+            if (el.equals("category") && attr.equals("name")) nameVal = v;
+            String nv = rewrite(el, attr, v);
+            if (nv != null && !nv.equals(v)) setString(r, a, strs, nv);
         }
+        if (el.equals("activity") || el.equals("activity-alias")) {
+            pendingLabelAttr = labelAttr;
+        } else if (el.equals("service") || el.equals("receiver") || el.equals("provider")) {
+            pendingLabelAttr = -1;
+        } else if (label != null && el.equals("category") && pendingLabelAttr >= 0
+                && "android.intent.category.LAUNCHER".equals(nameVal)) {
+            setString(r, pendingLabelAttr, strs, label); // نام صفحهٔ اصلی (لانچر) هم عوض شود
+            pendingLabelAttr = -1;
+        }
+    }
+
+    private static void setString(ByteBuffer r, int a, List<String> strs, String value) {
+        strs.add(value);
+        int ni = strs.size() - 1;
+        r.putInt(a + 8, ni);
+        r.putShort(a + 12, (short) 8);
+        r.put(a + 14, (byte) 0);
+        r.put(a + 15, (byte) 3);
+        r.putInt(a + 16, ni);
     }
 
     private String rewrite(String el, String at, String v) {

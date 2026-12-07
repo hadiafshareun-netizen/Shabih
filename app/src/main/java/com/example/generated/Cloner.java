@@ -47,7 +47,7 @@ final class Cloner {
     private Cloner() { }
 
     /** برای هر بخش APK برنامه (اصلی + بخش‌های Split) یک فایل امضاشده با نام بستهٔ جدید می‌سازد. */
-    static List<File> build(Context ctx, String pkg, String tag) throws Exception {
+    static List<File> build(Context ctx, String pkg, String tag, String label) throws Exception {
         PackageManager pm = ctx.getPackageManager();
         ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
         String newPkg = pkg + "." + tag;
@@ -58,6 +58,8 @@ final class Cloner {
 
         File dir = new File(ctx.getCacheDir(), "clones");
         dir.mkdirs();
+        File[] old = dir.listFiles(); // پاک‌سازی فایل‌های موقت قبلی
+        if (old != null) for (File f : old) f.delete();
         List<File> result = new ArrayList<File>();
         for (int i = 0; i < sources.size(); i++) {
             File src = new File(sources.get(i));
@@ -68,7 +70,7 @@ final class Cloner {
             } finally {
                 z.close();
             }
-            byte[] patched = ManifestPatcher.patch(manifest, pkg, newPkg, tag);
+            byte[] patched = ManifestPatcher.patch(manifest, pkg, newPkg, tag, label);
             File unsigned = new File(dir, newPkg + "-" + i + "-unsigned.apk");
             File signed = new File(dir, newPkg + "-" + i + ".apk");
             rewriteZip(src, unsigned, patched);

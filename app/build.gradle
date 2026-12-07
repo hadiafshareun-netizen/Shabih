@@ -10,13 +10,27 @@ android {
         applicationId 'com.example.generated'
         minSdk 26
         targetSdk 34
-        versionCode 4
-        versionName '4.0'
+        versionCode 1000 + Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+        versionName '5.0'
+    }
+
+    signingConfigs {
+        shabih {
+            storeFile file('shabih.p12')
+            storePassword 'shabih123'
+            keyAlias 'shabih'
+            keyPassword 'shabih123'
+            storeType 'pkcs12'
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.shabih
+        }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.shabih
         }
     }
 

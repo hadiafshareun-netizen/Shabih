@@ -6,7 +6,9 @@ import android.app.PendingIntent;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -43,8 +45,10 @@ import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /** همزادساز: از هر برنامه چند نسخهٔ مستقل می‌سازد. */
 public class MainActivity extends Activity {
@@ -55,6 +59,8 @@ public class MainActivity extends Activity {
         Drawable icon;
         boolean split;
         int clones;
+        boolean system;
+        boolean isClone;
     }
 
     private static final int INDIGO = 0xFF283593;
@@ -69,8 +75,8 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private ProgressBar bar;
     private EditText searchBox;
-    private final TextView[] chips = new TextView[3];
-    private int mode = 0; // 0 همه، 1 تک‌فایل، 2 چندبخشی
+    private final TextView[] chips = new TextView[4];
+    private int mode = 0; // 0 همه، 1 تک‌فایل، 2 چندبخشی، 3 همزادها
     private volatile boolean busy = false;
 
     @Override
@@ -96,7 +102,16 @@ public class MainActivity extends Activity {
         title.setTextSize(24);
         title.setTextColor(Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_foreground);
+        LinearLayout.LayoutParams lpLogo = new LinearLayout.LayoutParams(dp(56), dp(56));
+        lpLogo.setMarginEnd(dp(6));
+        titleRow.addView(logo, lpLogo);
+        titleRow.addView(title);
+        header.addView(titleRow);
 
         TextView sub = new TextView(this);
         sub.setText("از هر برنامه چند نسخهٔ مستقل بساز");
@@ -133,8 +148,8 @@ public class MainActivity extends Activity {
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         chipRow.setPadding(dp(14), dp(12), dp(14), dp(4));
-        String[] names = {"همه", "تک‌فایل", "چندبخشی"};
-        for (int i = 0; i < 3; i++) {
+        String[] names = {"همه", "تک‌فایل", "چندبخشی", "همزادها"};
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             TextView c = new TextView(this);
             c.setText(names[i]);
@@ -241,10 +256,11 @@ public class MainActivity extends Activity {
         pkg.setSingleLine(true);
         col.addView(pkg);
 
-        if (e.split || e.clones > 0) {
+        if (e.split || e.clones > 0 || e.isClone) {
             LinearLayout badges = new LinearLayout(this);
             badges.setOrientation(LinearLayout.HORIZONTAL);
             badges.setPadding(0, dp(4), 0, 0);
+            if (e.isClone) badges.addView(badge("همزاد", 0xFFEDE7F6, 0xFF5E35B1));
             if (e.split) badges.addView(badge("چندبخشی", 0xFFFFF1D6, 0xFF9A6200));
             if (e.clones > 0) badges.addView(badge(e.clones + " همزاد", 0xFFE6E9FF, INDIGO));
             col.addView(badges);
@@ -252,14 +268,16 @@ public class MainActivity extends Activity {
         card.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
 
         TextView btn = new TextView(this);
-        btn.setText("همزاد");
+        btn.setText(e.isClone ? "حذف" : "همزاد");
         btn.setTextSize(13);
         btn.setTextColor(Color.WHITE);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setPadding(dp(14), dp(8), dp(14), dp(8));
-        btn.setBackground(rounded(INDIGO, 20, 0, 0));
+        btn.setBackground(rounded(e.isClone ? 0xFFC62828 : INDIGO, 20, 0, 0));
         btn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { cloneApp(e); }
+            @Override public void onClick(View v) {
+                if (e.isClone) uninstall(e); else cloneApp(e);
+            }
         });
         card.addView(btn);
 
@@ -305,8 +323,22 @@ public class MainActivity extends Activity {
             e.pkg = ai.packageName;
             e.icon = ri.loadIcon(pm);
             e.split = ai.splitSourceDirs != null && ai.splitSourceDirs.length > 0;
-            e.clones = prefs.getInt(e.pkg, 0);
+            e.system = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
             all.add(e);
+        }
+
+        Set<String> cloneSet = prefs.getStringSet("set", new HashSet<String>());
+        Set<String> installed = new HashSet<String>();
+        for (Entry x : all) installed.add(x.pkg);
+        for (Entry x : all) {
+            x.isClone = cloneSet.contains(x.pkg);
+            int c = 0;
+            if (!x.isClone) {
+                for (String cp : cloneSet) {
+                    if (installed.contains(cp) && cp.startsWith(x.pkg + ".c")) c++;
+                }
+            }
+            x.clones = c;
         }
 
         final Collator collator = Collator.getInstance();
@@ -321,13 +353,14 @@ public class MainActivity extends Activity {
         for (Entry e : all) {
             if (mode == 1 && e.split) continue;
             if (mode == 2 && !e.split) continue;
+            if (mode == 3 && !e.isClone) continue;
             if (q.isEmpty()
                     || e.label.toLowerCase(Locale.ROOT).contains(q)
                     || e.pkg.toLowerCase(Locale.ROOT).contains(q)) {
                 shown.add(e);
             }
         }
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             boolean on = (i == mode);
             chips[i].setTextColor(on ? Color.WHITE : INDIGO);
             chips[i].setBackground(on ? rounded(INDIGO, 18, 0, 0) : rounded(Color.WHITE, 18, 1, 0xFFC5CAE9));
@@ -339,21 +372,25 @@ public class MainActivity extends Activity {
     // ---------- عملیات ----------
 
     private void showActions(final Entry e) {
-        String[] items = {
-                "ساخت همزاد جدید",
-                "باز کردن برنامه",
-                "اطلاعات برنامه در تنظیمات",
-                "برنامه‌های دوگانهٔ سیستم (Dual apps)"
-        };
+        final String[] items = e.isClone
+                ? new String[]{"باز کردن همزاد", "حذف همزاد", "اطلاعات برنامه در تنظیمات"}
+                : new String[]{"ساخت همزاد جدید", "باز کردن برنامه", "اطلاعات برنامه در تنظیمات",
+                        "برنامه‌های دوگانهٔ سیستم (Dual apps)"};
         new AlertDialog.Builder(this)
                 .setTitle(e.label)
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        if (which == 0) cloneApp(e);
-                        else if (which == 1) openApp(e);
-                        else if (which == 2) openInfo(e);
-                        else openDualApps();
+                        if (e.isClone) {
+                            if (which == 0) openApp(e);
+                            else if (which == 1) uninstall(e);
+                            else openInfo(e);
+                        } else {
+                            if (which == 0) cloneApp(e);
+                            else if (which == 1) openApp(e);
+                            else if (which == 2) openInfo(e);
+                            else openDualApps();
+                        }
                     }
                 })
                 .show();
@@ -404,6 +441,34 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void uninstall(Entry e) {
+        startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + e.pkg)));
+    }
+
+    private boolean usesGoogleSignIn(String pkg) {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(pkg, PackageManager.GET_ACTIVITIES);
+            if (pi.activities != null) {
+                for (ActivityInfo a : pi.activities) {
+                    if (a.name.startsWith("com.google.android.gms.auth.api.signin")
+                            || a.name.startsWith("com.google.firebase.auth")) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    /** کوچک‌ترین شمارهٔ آزاد برای همزاد (زاپیا 1، زاپیا 2، ...). */
+    private int nextNumber(Entry e) {
+        Set<String> installed = new HashSet<String>();
+        for (Entry x : all) installed.add(x.pkg);
+        int n = 1;
+        while (installed.contains(e.pkg + ".c" + n)) n++;
+        return n;
+    }
+
     private void cloneApp(final Entry e) {
         if (busy) {
             toast("یک همزاد در حال ساخت است. کمی صبر کن.");
@@ -415,17 +480,40 @@ public class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
             return;
         }
-        SharedPreferences prefs = getSharedPreferences("clones", MODE_PRIVATE);
-        final int n = prefs.getInt(e.pkg, 0) + 1;
-        prefs.edit().putInt(e.pkg, n).apply();
-        final String tag = "c" + n;
+        final int n = nextNumber(e);
+        StringBuilder msg = new StringBuilder("نام همزاد: " + e.label + " " + n + "\n");
+        if (usesGoogleSignIn(e.pkg)) {
+            msg.append("\n• این برنامه ورود با حساب گوگل (Gmail) دارد و در همزاد ممکن است کار نکند. "
+                    + "با ایمیل، شماره یا رمز خود برنامه وارد شو.");
+        }
+        if (e.system) msg.append("\n• برنامهٔ سیستمی است و معمولاً همزادش کار نمی‌کند.");
+        if (e.split) msg.append("\n• برنامه چندبخشی است و ساخت کمی بیشتر طول می‌کشد.");
+        msg.append("\n• برنامه‌هایی که امضا یا اینترنت خود را چک می‌کنند ممکن است در همزاد کار نکنند.");
 
-        setBusy(true, "در حال ساخت همزاد " + n + " برای «" + e.label + "» ...");
+        new AlertDialog.Builder(this)
+                .setTitle("ساخت همزاد")
+                .setMessage(msg.toString())
+                .setPositiveButton("بساز", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { startClone(e, n); }
+                })
+                .setNegativeButton("انصراف", null)
+                .show();
+    }
+
+    private void startClone(final Entry e, final int n) {
+        final String tag = "c" + n;
+        SharedPreferences prefs = getSharedPreferences("clones", MODE_PRIVATE);
+        Set<String> set = new HashSet<String>(prefs.getStringSet("set", new HashSet<String>()));
+        set.add(e.pkg + "." + tag);
+        prefs.edit().putStringSet("set", set).apply();
+
+        final String label = e.label + " " + n;
+        setBusy(true, "در حال ساخت «" + label + "» ...");
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    List<File> apks = Cloner.build(MainActivity.this, e.pkg, tag);
+                    List<File> apks = Cloner.build(MainActivity.this, e.pkg, tag, label);
                     installApks(apks);
                 } catch (Throwable t) {
                     toast("خطا: " + t);
